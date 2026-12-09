@@ -99,8 +99,24 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb imagemagick tesseract-ocr unzip || true
           sudo apt-get install -y -qq libegl1 libenet7 libfaad2 || true
-          sudo apt-get install -y -qq libqt6core6t64 libqt6gui6t64 libqt6widgets6t64 libqt6network6t64 libqt6multimedia6 || true
-          sudo apt-get install -y -qq libsdl2-2.0-0t64 || sudo apt-get install -y -qq libsdl2-2.0-0 || true
+          # I nomi dei pacchetti Qt6 variano tra release Ubuntu (suffisso t64 o meno):
+          # prova le varianti una alla volta per non far abortire l'intera installazione.
+          install_first() {
+            for n in "$@"; do
+              if apt-cache show "$n" >/dev/null 2>&1; then
+                echo "installo $n"
+                sudo apt-get install -y -qq "$n" && return 0
+              fi
+            done
+            echo "WARN: nessun pacchetto trovato tra: $*"
+            return 1
+          }
+          install_first libqt6core6t64 libqt6core6 || true
+          install_first libqt6gui6t64 libqt6gui6 || true
+          install_first libqt6widgets6t64 libqt6widgets6 || true
+          install_first libqt6network6t64 libqt6network6 || true
+          install_first libqt6multimedia6t64 libqt6multimedia6 || true
+          install_first libsdl2-2.0-0t64 libsdl2-2.0-0 || true
       - name: Download melonDS (official release, online only)
         run: |
           set -e
