@@ -24,9 +24,11 @@
 #include "icon_video.h"
 
 typedef struct {
-	const u16 *tiles;
+	// grit dichiara le tile 4bpp come unsigned int[] (e palette u16[]):
+	// teniamo void* qui e castiamo nei punti d'uso.
+	const void *tiles;
 	int tilesLen;
-	const u16 *pal;
+	const void *pal;
 	int palLen;
 } GfxDef;
 
@@ -78,7 +80,8 @@ static UiSprite load_sprite(const GfxDef *def) {
 		dmaCopy(def->tiles, s.gfx, def->tilesLen);
 	if (def->pal && def->palLen > 0 && s.paletteSlot < 16) {
 		int bytes = def->palLen < 32 ? def->palLen : 32;
-		memcpy((void *)&SPRITE_PALETTE_SUB[s.paletteSlot * 16], def->pal, (size_t)bytes);
+		memcpy((void *)&SPRITE_PALETTE_SUB[s.paletteSlot * 16], (const u16 *)def->pal,
+		       (size_t)bytes);
 	}
 	return s;
 }
