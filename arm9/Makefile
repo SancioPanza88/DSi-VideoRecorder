@@ -17,9 +17,9 @@ include $(DEVKITARM)/ds_rules
 #---------------------------------------------------------------------------------
 BUILD    := build
 SOURCES  := source
-INCLUDES := include ../../include
+INCLUDES := include ../include
 DATA     :=
-GRAPHICS := ../../assets/icons
+GRAPHICS := ../assets/icons
 
 #---------------------------------------------------------------------------------
 # options for code generation

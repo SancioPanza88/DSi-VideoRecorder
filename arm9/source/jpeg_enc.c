@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define STBIW_IMPLEMENTATION
+#define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 
 static void mem_append(void *context, void *data, int size) {
