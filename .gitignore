@@ -1,0 +1,12 @@
+# Artefatti di build (generati da devkitARM / GitHub Actions)
+*.nds
+*.elf
+*.map
+*.cia
+build/
+arm7/build/
+arm9/build/
+
+# Sistema
+.DS_Store
+Thumbs.db

@@ -1,0 +1,5 @@
+# I Makefile vengono eseguiti su Linux (GitHub Actions): LF obbligatorio
+* text=auto eol=lf
+*.png binary
+*.bmp binary
+*.nds binary
