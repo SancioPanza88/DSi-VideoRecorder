@@ -1,6 +1,7 @@
 #ifndef DVR_CAMERA_I2C_HANDLER_H
 #define DVR_CAMERA_I2C_HANDLER_H
 
+#include <nds.h>
 #include <nds/ndstypes.h>
 
 #ifdef __cplusplus
