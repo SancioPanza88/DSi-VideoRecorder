@@ -101,7 +101,7 @@ jobs:
           curl -sL -o /tmp/melonds.zip "https://github.com/melonDS-emu/melonDS/releases/download/1.1/melonDS-1.1-ubuntu-x86_64.zip"
           mkdir -p /tmp/melonds && unzip -o -q /tmp/melonds.zip -d /tmp/melonds
           find /tmp/melonds -maxdepth 3 | head -30
-      - name: Boot .nds in melonDS and OCR the screen (DS-mode: app prints DSi-required message)
+      - name: Boot .nds in melonDS and OCR the screen (DS-mode path)
         run: |
           set +e
           BIN=$(find /tmp/melonds -type f \( -name 'melonDS*' \) | head -n 1)
