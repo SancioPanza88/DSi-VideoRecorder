@@ -85,6 +85,7 @@ jobs:
 
   emulator-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     name: Emulator smoke test (melonDS boot, DS-mode path)
     needs: [build]
     steps:
@@ -93,8 +94,13 @@ jobs:
         with:
           name: DSi-VideoRecorder-nds
           path: emu
-      - name: Install Xvfb, screenshot and OCR tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb imagemagick tesseract-ocr unzip || true
+      - name: Install Xvfb, screenshot/OCR tools and melonDS libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb imagemagick tesseract-ocr unzip || true
+          sudo apt-get install -y -qq libegl1 libenet7 libfaad2 || true
+          sudo apt-get install -y -qq libqt6core6t64 libqt6gui6t64 libqt6widgets6t64 libqt6network6t64 libqt6multimedia6 || true
+          sudo apt-get install -y -qq libsdl2-2.0-0t64 || sudo apt-get install -y -qq libsdl2-2.0-0 || true
       - name: Download melonDS (official release, online only)
         run: |
           set -e
@@ -119,7 +125,8 @@ jobs:
           kill $MPID 2>/dev/null; sleep 1; kill -9 $MPID 2>/dev/null; pkill Xvfb || true
           echo "--- melonDS log (tail) ---"; tail -30 /tmp/melon.log
           ls -lh /tmp/shot.png || true
-          tesseract /tmp/shot.png stdout > /tmp/ocr.txt 2>/dev/null || true
+          convert /tmp/shot.png -resize 200% /tmp/shot2x.png 2>/dev/null || cp /tmp/shot.png /tmp/shot2x.png
+          tesseract /tmp/shot2x.png stdout > /tmp/ocr.txt 2>/dev/null || true
           echo "--- OCR screenshot ---"; cat /tmp/ocr.txt
           grep -qiE "nintendo|dsi|videorecorder" /tmp/ocr.txt && echo "PASS: messaggio atteso trovato a schermo" || { echo "FAIL: messaggio DSi-required non trovato nell'OCR"; exit 1; }
       - name: Upload emulator screenshot
