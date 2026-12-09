@@ -478,7 +478,7 @@ int main(void) {
 	int bg3Preview = bgInit(3, BgType_Bmp16, BgSize_B16_256x256, 1, 0);
 	s_previewVram = bgGetGfxPtr(bg3Preview);
 
-	s_topConsole = consoleInit(&s_topConsoleObj, 0, BgType_Text, BgSize_T_256x256, 30, 0, true,
+	s_topConsole = consoleInit(&s_topConsoleObj, 0, BgType_Text4bpp, BgSize_T_256x256, 30, 0, true,
 	                           true);
 	consoleSelect(s_bottomConsole);
 
