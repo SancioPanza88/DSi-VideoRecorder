@@ -5,7 +5,7 @@ fotocamere integrate della console e salvarli sulla scheda SD.
 
 [![Build DSi VideoRecorder](https://github.com/SancioPanza88/DSi-VideoRecorder/actions/workflows/build.yml/badge.svg)](https://github.com/SancioPanza88/DSi-VideoRecorder/actions/workflows/build.yml)
 
-> Stato: **v0.1.0** — vedi la sezione [Verifiche](#verifiche-e-limitazioni) per
+> Stato: **v0.2.0** — vedi la sezione [Verifiche](#verifiche-e-limitazioni) per
 > cosa è stato verificato in CI e cosa richiede un test su Nintendo DSi reale.
 
 ## Cos'è
@@ -53,7 +53,8 @@ nella scheda SD.
 | Cambia qualità (BASSA 35 / MEDIA 60 / ALTA 85) | bottone **GEAR** | `X` |
 | Apri/chiudi galleria | bottone **GALLERY** | `L` |
 | In galleria: seleziona video | tocca una riga | `Su`/`Giù` |
-| In galleria: informazioni file | bottone **PLAY** | `A` |
+| In galleria: riproduci video | bottone **PLAY** | `A` |
+| In playback: pausa/riprendi | bottone **PLAY/PAUSA** | `A` o `X` |
 | In galleria: elimina (doppia conferma) | bottone **TRASH** ×2 | `X` ×2 |
 | Torna alla videocamera | bottone **BACK** | `B` o `L` in galleria |
 | Esci dall'applicazione | — | `START` (ferma e salva l'eventuale registrazione in corso) |
@@ -61,7 +62,7 @@ nella scheda SD.
 Durante la registrazione, cambiare fotocamera ferma prima il file corrente
 correttamente, poi attiva l'altra fotocamera.
 
-### Formato e limiti di registrazione (v0.1.0)
+### Formato e limiti di registrazione (v0.2.0)
 
 - Contenitore **AVI**, flusso video **MJPEG** (ogni frame è un JPEG JFIF
   autonomo 256×192): riproducibile su PC con VLC, ffmpeg, ecc.
@@ -72,9 +73,12 @@ correttamente, poi attiva l'altra fotocamera.
   sulla CPU ARM9: l'app mostra sempre frame e durata effettivi e l'header
   AVI riporta gli fps misurati. Durante la registrazione l'anteprima può
   aggiornarsi a scatti tra un frame e l'altro (la codifica occupa la CPU).
-- **Riproduzione dei video sul DSi**: non inclusa in v0.1.0. La galleria
-  integrata elenca i file, mostra dimensioni e informazioni ed elimina i
-  video; la visione avviene su PC. È l'obiettivo principale della roadmap.
+- **Riproduzione sul DSi**: inclusa dalla galleria (decoder TJpgDec).
+  La cadenza di playback segue gli fps scritti nell'header AVI (con
+  intervallo minimo), ma la velocità effettiva dipende dalla decodifica
+  sulla CPU ARM9: su clip lunghi la riproduzione può risultare più lenta
+  del tempo reale. È possibile mettere in pausa (`A`/`X`/PLAY) e tornare
+  alla galleria (`B`/BACK). Solo video senza audio (come in registrazione).
 
 ## Struttura del progetto
 
@@ -85,7 +89,8 @@ compilare correttamente i due processori della console):
 arm7/                 core ARM7: server I2C/PXI per i sensori Aptina
   source/             aptina*.c, camera_i2c_handler.c, main.c
 arm9/                 core ARM9: fotocamera, UI, registrazione, galleria
-  source/             main.c, camera.c, avi_writer.c, jpeg_enc.c,
+  source/             main.c, camera.c, avi_writer.c, avi_reader.c,
+                      jpeg_enc.c, jpeg_dec.c, tjpgd.c (ChaN),
                       gallery.c, ui_buttons.c
 include/              header condivisi e del progetto
                       (pxi_vars.h, camera.h, avi_writer.h, jpeg_enc.h,
@@ -94,7 +99,8 @@ assets/
   icons/              PNG 32x32 adattati + file .grit (sprite DS)
   kenney/             PNG originali Kenney CC0 + license.txt dei pack
   icon.bmp            icona .nds (da asset Kenney video.png)
-tools/host_test/      test host (non per DS): genera e verifica un AVI
+tools/host_test/      test host (non per DS): genera/verifica un AVI e ne
+                      testa il playback completo (reader + decoder)
 .github/workflows/    build.yml — compilazione online + host-test + release
 Makefile              build dei due core e packaging .nds (ndstool)
 ASSETS.md             fonti/licenze/adattamenti degli asset grafici
@@ -144,6 +150,11 @@ make clean
       il file prodotto supera la verifica strutturale
       (`tools/host_test/verify_avi.py`): RIFF/AVI, `avih`/`strh` coerenti,
       frame `00dc` con JPEG validi (SOI/EOI, SOF0 256×192) e indice `idx1`.
+- [x] Playback (stesso `avi_reader.c` + `jpeg_dec.c`/TJpgDec della build DS):
+      l'host-test rilegge l'AVI di prova, decodifica tutti i frame MJPEG e
+      ne verifica dimensioni (256×192), copertura completa e contenuto
+      atteso del frame sintetico. Fps/resa visiva del playback su DSi
+      reale restano da verificare su hardware (vedi sotto).
 
 ### Da verificare su Nintendo DSi reale (non eseguibile in CI/emulatore)
 
@@ -179,6 +190,8 @@ Gli emulatori disponibili non emulano le fotocamere DSi: i test su emulatore
 - **Pk11 / Epicpkmn11** — riferimento pubblico `dsi-camera` (Unlicense) per
   la sequenza hardware fotocamere DSi: https://github.com/Epicpkmn11/dsi-camera
 - **Sean Barrett** — `stb_image_write.h` (pubblico dominio/MIT), encoder JPEG.
+- **ChaN** — TJpgDec R0.03 (uso libero senza restrizioni), decoder JPEG per
+  il playback: https://elm-chan.org/fsw/tjpgd/
 - **devkitPro** — toolchain devkitARM, libnds, libfat, calico.
 - Documentazione: GBATEK (problemkaputt.de), DSiBrew wiki.
 
@@ -186,7 +199,6 @@ Dettagli completi in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Roadmap
 
-- Riproduzione dei video MJPEG direttamente sul DSi dalla galleria
-  (decoder JPEG embedded, es. TJpgDec/stb_image — licenza da verificare).
 - Esplorazione fps/tecniche di acquisizione a 640×480.
 - Traccia audio (microfono) se sostenibile insieme alla codifica video.
+- Eventuale ottimizzazione del decoder per il playback in tempo reale.

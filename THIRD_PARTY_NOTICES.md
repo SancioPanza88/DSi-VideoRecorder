@@ -27,6 +27,19 @@ Il codice originale di questo repository è rilasciato sotto Unlicense
   da https://github.com/nothings/stb), usato solo tramite
   `stbi_write_jpg_to_func` da `arm9/source/jpeg_enc.c`.
 
+## 2b. TJpgDec — decoder JPEG per il playback
+
+- Autore: ChaN. Versione vendorizzata: **R0.03** (2021), scaricata dal sito
+  ufficiale https://elm-chan.org/fsw/tjpgd/ (archivio `arc/tjpgd3.zip`).
+- Licenza: software libero per educazione, ricerca e sviluppo; uso,
+  modifica e ridistribuzione per progetti personali o commerciali senza
+  restrizioni sotto la propria responsabilità (testo ufficiale nella pagina
+  del progetto e nell'header di `arm9/source/tjpgd.c`, conservato verbatim).
+- File: `arm9/source/tjpgd.c`, `include/tjpgd.h` (copie integrali),
+  `include/tjpgdcnf.h` (copia con `JD_FORMAT` portato da 0/RGB888 a
+  1/RGB565 per il playback su DSi, come documentato nel file stesso).
+  Usato tramite il wrapper `arm9/source/jpeg_dec.c`.
+
 ## 3. devkitPro — libnds, libfat, calico, devkitARM (solo CI)
 
 - Librerie di sistema per Nintendo DS fornite dall'immagine Docker

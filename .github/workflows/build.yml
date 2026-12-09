@@ -49,6 +49,14 @@ jobs:
           /tmp/dvr_host_test /tmp/test.avi
       - name: Verify AVI structure and JPEG frames
         run: python3 tools/host_test/verify_avi.py /tmp/test.avi
+      - name: Playback host test (avi_reader + TJpgDec jpeg_dec, same code as DSi)
+        run: |
+          set -e
+          gcc -O2 -Wall -Wextra -Iinclude \
+            tools/host_test/playback_main.c arm9/source/avi_reader.c \
+            arm9/source/jpeg_dec.c arm9/source/tjpgd.c \
+            -o /tmp/dvr_playback_test -lm
+          /tmp/dvr_playback_test /tmp/test.avi
 
   release:
     name: Attach .nds to GitHub Release (on tag)

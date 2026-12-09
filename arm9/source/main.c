@@ -19,10 +19,13 @@
 // - DSiBrew "Cameras": sensori Aptina MT9V113, 640x480, I2C su ARM7.
 // - devkitPro/libnds: NESSUNA API fotocamera esposta (header assente).
 // - Riferimento pubblico funzionante: Epicpkmn11/dsi-camera (Unlicense).
+#include "avi_reader.h"
 #include "avi_writer.h"
 #include "camera.h"
 #include "gallery.h"
+#include "jpeg_dec.h"
 #include "jpeg_enc.h"
+#include "tjpgd.h"
 #include "ui_buttons.h"
 #include "version.h"
 
@@ -34,7 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef enum { APPMODE_CAMERA, APPMODE_GALLERY } AppMode;
+typedef enum { APPMODE_CAMERA, APPMODE_GALLERY, APPMODE_PLAYBACK } AppMode;
 
 // Qualita' JPEG (parametro stb_image_write 1..100) selezionabili dall'utente.
 static const int kQualityValues[3] = {35, 60, 85};
@@ -74,6 +77,18 @@ static int s_confirmDelete = 0;
 
 static char s_msg[64] = "";
 static u32 s_msgUntilVblank = 0;
+
+// Stato playback MJPEG dalla galleria (decoder TJpgDec via jpeg_dec.c).
+static AviReader s_player;
+static int s_playerActive = 0;
+static int s_playerPaused = 0;
+static u32 s_playerNextVblank = 0;
+static u32 s_playerFrameDelay = 2;
+static u32 s_playerFramesShown = 0;
+static char s_playerName[64] = "";
+
+static void start_playback(void);
+static void stop_playback(void);
 
 #define GALLERY_LIST_FIRST_ROW 5
 #define GALLERY_VISIBLE_ROWS 12
@@ -125,6 +140,9 @@ static void update_top_overlay(void) {
 		int blinkOn = ((s_vblanks / 30) % 2) == 0;
 		snprintf(line, sizeof(line), "%s %s F%lu %s Q%d", blinkOn ? "[REC]" : "     ", tc,
 		         (unsigned long)avi_frame_count(&s_avi), camName, kQualityValues[s_qualityIndex]);
+	} else if (s_mode == APPMODE_PLAYBACK) {
+		snprintf(line, sizeof(line), "%s PLAY F%lu", s_playerPaused ? "||" : ">", 
+		         (unsigned long)s_playerFramesShown);
 	} else if (s_mode == APPMODE_GALLERY) {
 		snprintf(line, sizeof(line), "GALLERIA %d FILE %s Q%d", s_galleryCount, camName,
 		         kQualityValues[s_qualityIndex]);
@@ -147,6 +165,20 @@ static void update_top_overlay(void) {
 
 // ---------- Schermo inferiore:testo ----------
 static void redraw_bottom(void) {
+	if (s_mode == APPMODE_PLAYBACK) {
+		consoleSelect(s_bottomConsole);
+		consoleClear();
+		printf("=== PLAYBACK MJPEG ===\n");
+		printf("File: %s\n", s_playerName);
+		printf("Frame mostrati: %lu\n", (unsigned long)s_playerFramesShown);
+		printf("Stato: %s\n", s_playerPaused ? "in pausa" : "in riproduzione");
+		printf("\nPLAY/PAUSA o A: pausa/riprendi\n");
+		printf("BACK o B: torna alla galleria\n");
+		const char *pmsg = message_active();
+		if (pmsg)
+			printf("\n%s\n", pmsg);
+		return;
+	}
 	consoleSelect(s_bottomConsole);
 	consoleClear();
 
@@ -222,6 +254,15 @@ static void apply_button_visibility(void) {
 		ui_buttons_set_visible(UI_BTN_GEAR, 1);
 		ui_buttons_set_visible(UI_BTN_TRASH, 0);
 		ui_buttons_set_visible(UI_BTN_BACK, 0);
+	} else if (s_mode == APPMODE_PLAYBACK) {
+		ui_buttons_set_visible(UI_BTN_REC, 0);
+		ui_buttons_set_visible(UI_BTN_STOP, 0);
+		ui_buttons_set_visible(UI_BTN_CAM, 0);
+		ui_buttons_set_visible(UI_BTN_PLAY, 1);
+		ui_buttons_set_visible(UI_BTN_GALLERY, 1);
+		ui_buttons_set_visible(UI_BTN_GEAR, 0);
+		ui_buttons_set_visible(UI_BTN_TRASH, 0);
+		ui_buttons_set_visible(UI_BTN_BACK, 1);
 	} else {
 		ui_buttons_set_visible(UI_BTN_REC, 0);
 		ui_buttons_set_visible(UI_BTN_STOP, 0);
@@ -349,6 +390,8 @@ static void refresh_gallery(void) {
 static void enter_gallery(void) {
 	if (s_recording)
 		stop_recording();
+	if (s_playerActive)
+		stop_playback();
 	s_mode = APPMODE_GALLERY;
 	refresh_gallery();
 	refresh_sd_space();
@@ -397,16 +440,117 @@ static void gallery_delete_selected(void) {
 	redraw_bottom();
 }
 
-static void gallery_show_info(void) {
+// ---------- Playback MJPEG su DSi (TJpgDec via jpeg_dec.c) ----------
+// Converte ogni rettangolo RGB565 decodificato in RGB555 DS (bit15 = 1,
+// opaco nel bitmap BG16) scrivendolo nella bitmap di preview in VRAM.
+typedef struct {
+	u16 *vram;
+} PlaybackCtx;
+
+static PlaybackCtx s_playCtx;
+
+static int playback_row_cb(void *vctx, const uint16_t *rgb565rect, int x0, int y0, int w, int h) {
+	PlaybackCtx *ctx = (PlaybackCtx *)vctx;
+	if (x0 < 0 || y0 < 0 || x0 + w > CAM_PREVIEW_WIDTH || y0 + h > CAM_PREVIEW_HEIGHT)
+		return 0;
+	for (int row = 0; row < h; row++) {
+		u16 *dst = ctx->vram + (y0 + row) * CAM_PREVIEW_WIDTH + x0;
+		const uint16_t *src = rgb565rect + row * w;
+		for (int i = 0; i < w; i++) {
+			uint32_t v = src[i];
+			uint32_t r5 = (v >> 11) & 31u;
+			uint32_t g5 = ((v >> 5) & 63u) >> 1; // 565 -> 555
+			uint32_t b5 = v & 31u;
+			dst[i] = (u16)(0x8000u | r5 | (g5 << 5) | (b5 << 10));
+		}
+	}
+	return 1;
+}
+
+static void start_playback(void) {
 	if (s_galleryCount == 0) {
-		set_message("Nessun video da mostrare.");
+		set_message("Nessun video da riprodurre.");
+		redraw_bottom();
 		return;
 	}
 	GalleryEntry *e = &s_gallery[s_gallerySelected];
-	char buf[64];
-	snprintf(buf, sizeof(buf), "%s - %llu KB (AVI MJPEG)", e->name, e->size / 1024ULL);
-	set_message(buf);
+
+	cameraTransferStop(); // il NDMA camera non deve scrivere sulla bitmap
+	if (!avi_reader_open(&s_player, e->path)) {
+		set_message("Impossibile aprire il file AVI.");
+		redraw_bottom();
+		return;
+	}
+
+	s_playCtx.vram = s_previewVram;
+	s_playerActive = 1;
+	s_playerPaused = 0;
+	s_playerFramesShown = 0;
+	s_playerFrameDelay = avi_reader_frame_delay_vblanks(&s_player);
+	s_playerNextVblank = s_vblanks;
+	strncpy(s_playerName, e->name, sizeof(s_playerName) - 1);
+	s_playerName[sizeof(s_playerName) - 1] = '\0';
+
+	s_mode = APPMODE_PLAYBACK;
+	ui_buttons_set_play_pause(1); // in riproduzione: mostra l'icona pausa
+	apply_button_visibility();
 	redraw_bottom();
+	update_top_overlay();
+}
+
+static void stop_playback(void) {
+	if (s_playerActive) {
+		avi_reader_close(&s_player);
+		s_playerActive = 0;
+		s_playerPaused = 0;
+	}
+	s_mode = APPMODE_GALLERY;
+	ui_buttons_set_play_pause(0); // in galleria: icona play
+	apply_button_visibility();
+	redraw_bottom();
+}
+
+static void toggle_play_pause(void) {
+	s_playerPaused = !s_playerPaused;
+	ui_buttons_set_play_pause(s_playerPaused ? 0 : 1);
+	if (!s_playerPaused)
+		s_playerNextVblank = s_vblanks;
+	redraw_bottom();
+	update_top_overlay();
+}
+
+// Avanza il playback se e' il momento di mostrare un nuovo frame.
+static void playback_step(void) {
+	if (!s_playerActive || s_playerPaused)
+		return;
+	if (s_vblanks < s_playerNextVblank)
+		return;
+
+	unsigned char *jpeg = NULL;
+	uint32_t jpegSize = 0;
+	int rc = avi_reader_next_frame(&s_player, &jpeg, &jpegSize);
+	if (rc == 0) {
+		set_message("Fine del video.");
+		stop_playback();
+		return;
+	}
+	if (rc < 0) {
+		set_message("Errore di lettura del video.");
+		stop_playback();
+		return;
+	}
+
+	int dw = 0, dh = 0;
+	int ok = jpeg_decode_rgb565(jpeg, jpegSize, playback_row_cb, &s_playCtx, &dw, &dh);
+	free(jpeg);
+	if (!ok) {
+		set_message("Errore di decodifica del frame.");
+		stop_playback();
+		return;
+	}
+
+	s_playerFramesShown++;
+	s_playerNextVblank = s_vblanks + s_playerFrameDelay;
 }
 
 static void handle_button(int slot) {
@@ -433,10 +577,22 @@ static void handle_button(int slot) {
 				return;
 		}
 		redraw_bottom();
+	} else if (s_mode == APPMODE_PLAYBACK) {
+		switch (slot) {
+			case UI_BTN_PLAY:
+				toggle_play_pause();
+				break;
+			case UI_BTN_GALLERY:
+			case UI_BTN_BACK:
+				stop_playback();
+				break;
+			default:
+				break;
+		}
 	} else {
 		switch (slot) {
 			case UI_BTN_PLAY:
-				gallery_show_info();
+				start_playback();
 				break;
 			case UI_BTN_GALLERY:
 			case UI_BTN_BACK:
@@ -531,6 +687,8 @@ int main(void) {
 		if (down & KEY_START) {
 			if (s_recording)
 				stop_recording();
+			if (s_playerActive)
+				stop_playback();
 			cameraTransferStop();
 			if (cameraActive() != CAM_NONE)
 				cameraDeactivate(cameraActive());
@@ -554,13 +712,18 @@ int main(void) {
 			} else if (down & KEY_L) {
 				enter_gallery();
 			}
+		} else if (s_mode == APPMODE_PLAYBACK) {
+			if (down & KEY_A || down & KEY_X)
+				toggle_play_pause();
+			else if (down & KEY_B)
+				stop_playback();
 		} else {
 			if (down & KEY_UP)
 				gallery_move_selection(-1);
 			else if (down & KEY_DOWN)
 				gallery_move_selection(1);
 			else if (down & KEY_A)
-				gallery_show_info();
+				start_playback();
 			else if (down & KEY_X)
 				gallery_delete_selected();
 			else if (down & KEY_B || down & KEY_L)
@@ -585,7 +748,10 @@ int main(void) {
 		}
 
 		// --- trasferimento camera (anteprima continua) ---
-		if (!cameraTransferActive()) {
+		// In playback la bitmap superiore e' pilotata dal decoder: niente NDMA camera.
+		if (s_mode == APPMODE_PLAYBACK) {
+			playback_step();
+		} else if (!cameraTransferActive()) {
 			if (s_recording && s_transferForRecording) {
 				// Il frame in VRAM e' completo: codificalo prima di
 				// avviare il trasferimento successivo.
