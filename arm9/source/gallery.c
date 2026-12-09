@@ -45,7 +45,7 @@ int gallery_scan(GalleryEntry *out, int max) {
 
 		GalleryEntry *e = &out[count];
 		memset(e, 0, sizeof(*e));
-		strncpy(e->name, ent->d_name, sizeof(e->name) - 1);
+		snprintf(e->name, sizeof(e->name), "%s", ent->d_name);
 		snprintf(e->path, sizeof(e->path), "%s/%s", DVR_VIDEO_DIR, e->name);
 
 		struct stat st;

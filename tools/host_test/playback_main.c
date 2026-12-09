@@ -110,6 +110,28 @@ int main(int argc, char **argv) {
 			break;
 		}
 
+		// Griglia di punti lontani dai bordi del rettangolo: il valore
+		// decodificato deve restare entro ±30 dal pattern sintetico atteso
+		// (stessa formula di make_frame in tools/host_test/main.c).
+		static const int samples[][2] = {{5, 10}, {200, 10}, {5, 170}, {200, 170}, {128, 150}, {250, 100}};
+		for (size_t si = 0; si < sizeof(samples) / sizeof(samples[0]); si++) {
+			int sx = samples[si][0], sy = samples[si][1];
+			int er = (sx + frameIndex * 40) & 0xFF;
+			int eg = sy & 0xFF;
+			int eb = (((sx ^ sy) + frameIndex * 80) & 0xFF);
+			int dr, dg, db;
+			rgb565_to_888(ctx.pixels[sy * W + sx], &dr, &dg, &db);
+			if (abs(dr - er) > 30 || abs(dg - eg) > 30 || abs(db - eb) > 30) {
+				fprintf(stderr,
+				        "frame %d: campione (%d,%d) atteso ~( %d,%d,%d ) letto ( %d,%d,%d )\n",
+				        frameIndex, sx, sy, er, eg, eb, dr, dg, db);
+				ok = 0;
+				break;
+			}
+		}
+		if (!ok)
+			break;
+
 		frameIndex++;
 	}
 

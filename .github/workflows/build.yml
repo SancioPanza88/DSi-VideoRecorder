@@ -16,6 +16,9 @@ jobs:
     container: devkitpro/devkitarm
     name: Build .nds with devkitARM (online only)
     steps:
+      - name: Install Python3 (for .nds structural check)
+        run: |
+          apt-get update -qq && apt-get install -y -qq python3
       - name: Checkout repo
         uses: actions/checkout@v4
       - name: Build DSi VideoRecorder
@@ -27,6 +30,8 @@ jobs:
           ls -lh *.nds
           test -f dsi-videorecorder.nds
           echo "OK: dsi-videorecorder.nds generato"
+      - name: Verify .nds structure (header, segments, banner)
+        run: python3 tools/host_test/check_nds.py dsi-videorecorder.nds "DSi VideoRecorder" "SancioPanza88"
       - name: Publish build to GH Actions artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -36,31 +41,98 @@ jobs:
 
   host-test:
     runs-on: ubuntu-latest
-    name: Host verify AVI/JPEG writer (portable code)
+    name: Host verify AVI/JPEG writer + playback (portable code, ASan/UBSan)
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
-      - name: Compile and run host test with the real avi_writer/jpeg_enc
+      - name: Install ffmpeg (independent AVI/JPEG validation)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Compile host tests with ASan/UBSan (strict on our code)
         run: |
           set -e
-          gcc -O2 -Wall -Wextra -Iinclude \
-            tools/host_test/main.c arm9/source/avi_writer.c arm9/source/jpeg_enc.c \
-            -o /tmp/dvr_host_test -lm
+          mkdir -p /tmp/dvr_robust /tmp/dvr_obj
+          FLAGS="-g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Iinclude"
+          gcc $FLAGS -Werror -c tools/host_test/main.c -o /tmp/dvr_obj/main.o
+          gcc $FLAGS -Werror -c tools/host_test/playback_main.c -o /tmp/dvr_obj/playback_main.o
+          gcc $FLAGS -Werror -c tools/host_test/robust_main.c -o /tmp/dvr_obj/robust_main.o
+          gcc $FLAGS -Werror -c arm9/source/avi_writer.c -o /tmp/dvr_obj/avi_writer.o
+          gcc $FLAGS -Werror -c arm9/source/avi_reader.c -o /tmp/dvr_obj/avi_reader.o
+          gcc $FLAGS -Werror -c arm9/source/jpeg_dec.c -o /tmp/dvr_obj/jpeg_dec.o
+          gcc $FLAGS -c arm9/source/jpeg_enc.c -o /tmp/dvr_obj/jpeg_enc.o
+          gcc $FLAGS -c arm9/source/tjpgd.c -o /tmp/dvr_obj/tjpgd.o
+          gcc $FLAGS /tmp/dvr_obj/main.o /tmp/dvr_obj/avi_writer.o /tmp/dvr_obj/jpeg_enc.o -o /tmp/dvr_host_test -lm
+          gcc $FLAGS /tmp/dvr_obj/playback_main.o /tmp/dvr_obj/avi_reader.o /tmp/dvr_obj/jpeg_dec.o /tmp/dvr_obj/tjpgd.o -o /tmp/dvr_playback_test -lm
+          gcc $FLAGS /tmp/dvr_obj/robust_main.o /tmp/dvr_obj/avi_writer.o /tmp/dvr_obj/avi_reader.o /tmp/dvr_obj/jpeg_enc.o -o /tmp/dvr_robust_test -lm
+          echo "OK: compilazione host-test con sanitizer"
+      - name: Generate AVI and verify structure (python)
+        run: |
+          set -e
           /tmp/dvr_host_test /tmp/test.avi
-      - name: Verify AVI structure and JPEG frames
-        run: python3 tools/host_test/verify_avi.py /tmp/test.avi
-      - name: Playback host test (avi_reader + TJpgDec jpeg_dec, same code as DSi)
+          python3 tools/host_test/verify_avi.py /tmp/test.avi
+      - name: Validate AVI with ffmpeg/ffprobe (independent decoder)
         run: |
           set -e
-          gcc -O2 -Wall -Wextra -Iinclude \
-            tools/host_test/playback_main.c arm9/source/avi_reader.c \
-            arm9/source/jpeg_dec.c arm9/source/tjpgd.c \
-            -o /tmp/dvr_playback_test -lm
-          /tmp/dvr_playback_test /tmp/test.avi
+          ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of default=noprint_wrappers=1 /tmp/test.avi
+          FRAMES=$(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 /tmp/test.avi)
+          echo "frame decodificati da ffmpeg: $FRAMES"
+          test "$FRAMES" = "3"
+          ffmpeg -v error -y -i /tmp/test.avi -frames:v 1 /tmp/frame0.png
+          python3 -c "import struct;d=open('/tmp/frame0.png','rb').read();w,h=struct.unpack('>II',d[16:24]);assert (w,h)==(256,192),(w,h);print('frame PNG decodificato 256x192 OK')"
+      - name: Playback host test (avi_reader + TJpgDec jpeg_dec, same code as DSi)
+        run: /tmp/dvr_playback_test /tmp/test.avi
+      - name: Robustness host test (missing/empty/text/truncated/zero-frame AVI)
+        run: /tmp/dvr_robust_test
+
+  emulator-smoke:
+    runs-on: ubuntu-latest
+    name: Emulator smoke test (melonDS boot, DS-mode path)
+    needs: [build]
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: DSi-VideoRecorder-nds
+          path: emu
+      - name: Install Xvfb, screenshot and OCR tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb imagemagick tesseract-ocr unzip || true
+      - name: Download melonDS (official release, online only)
+        run: |
+          set -e
+          curl -sL -o /tmp/melonds.zip "https://github.com/melonDS-emu/melonDS/releases/download/1.1/melonDS-1.1-ubuntu-x86_64.zip"
+          mkdir -p /tmp/melonds && unzip -o -q /tmp/melonds.zip -d /tmp/melonds
+          find /tmp/melonds -maxdepth 3 | head -30
+      - name: Boot .nds in melonDS and OCR the screen (DS-mode: app prints DSi-required message)
+        run: |
+          set +e
+          BIN=$(find /tmp/melonds -type f \( -name 'melonDS*' \) | head -n 1)
+          echo "binary: $BIN"
+          test -n "$BIN" || { echo "FAIL: binario melonDS non trovato"; exit 1; }
+          chmod +x "$BIN" || true
+          ldd "$BIN" 2>&1 | grep "not found" || echo "OK: nessuna libreria mancante da ldd"
+          export DISPLAY=:99 SDL_AUDIODRIVER=dummy QT_QPA_PLATFORM=xcb
+          Xvfb :99 -screen 0 1280x1024x24 >/tmp/xvfb.log 2>&1 &
+          sleep 2
+          timeout 28 "$BIN" "$GITHUB_WORKSPACE/emu/dsi-videorecorder.nds" >/tmp/melon.log 2>&1 &
+          MPID=$!
+          sleep 20
+          import -window root /tmp/shot.png || echo "WARN: screenshot fallito"
+          kill $MPID 2>/dev/null; sleep 1; kill -9 $MPID 2>/dev/null; pkill Xvfb || true
+          echo "--- melonDS log (tail) ---"; tail -30 /tmp/melon.log
+          ls -lh /tmp/shot.png || true
+          tesseract /tmp/shot.png stdout > /tmp/ocr.txt 2>/dev/null || true
+          echo "--- OCR screenshot ---"; cat /tmp/ocr.txt
+          grep -qiE "nintendo|dsi|videorecorder" /tmp/ocr.txt && echo "PASS: messaggio atteso trovato a schermo" || { echo "FAIL: messaggio DSi-required non trovato nell'OCR"; exit 1; }
+      - name: Upload emulator screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-screenshot
+          path: /tmp/shot.png
+          if-no-files-found: ignore
 
   release:
     name: Attach .nds to GitHub Release (on tag)
-    needs: [build, host-test]
+    needs: [build, host-test, emulator-smoke]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
