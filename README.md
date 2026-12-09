@@ -5,7 +5,7 @@ fotocamere integrate della console e salvarli sulla scheda SD.
 
 [![Build DSi VideoRecorder](https://github.com/SancioPanza88/DSi-VideoRecorder/actions/workflows/build.yml/badge.svg)](https://github.com/SancioPanza88/DSi-VideoRecorder/actions/workflows/build.yml)
 
-> Stato: **v0.2.0** — vedi la sezione [Verifiche](#verifiche-e-limitazioni) per
+> Stato: **v0.2.1** — vedi la sezione [Verifiche](#verifiche-e-limitazioni) per
 > cosa è stato verificato in CI e cosa richiede un test su Nintendo DSi reale.
 
 ## Cos'è
@@ -118,8 +118,18 @@ Nessun compilatore/SDK va installato sul PC dell'utente:
    (devkitARM + libnds + libfat + calico + grit/ndstool), compila core
    ARM7+ARM9 e verifica che `dsi-videorecorder.nds` sia stato generato;
 3. il job `host-test` compila su Linux lo stesso `avi_writer.c` +
-   `jpeg_enc.c` dell'app e verifica strutturalmente l'AVI prodotto
-   (header, chunk MJPEG, SOI/EOI e dimensioni JPEG 256×192, indice);
+   `jpeg_enc.c` dell'app (con AddressSanitizer/UBSan e `-Werror` sul codice
+   nostro) e verifica l'AVI prodotto in tre modi indipendenti: parser
+   Python dedicato, decodifica con **ffmpeg/ffprobe**, e rilettura completa
+   con `avi_reader.c`+TJpgDec (stesso percorso di playback del DSi).
+   Include anche test di robustezza contro file assenti/vuoti/non-AVI,
+   AVI troncati a varie percentuali e AVI con zero frame;
+3b. il job `build` verifica anche la struttura interna del `.nds`
+   (segmenti ARM9/ARM7 entro il file, entry point, banner con titolo/autore);
+3c. il job `emulator-smoke` avvia il `.nds` compilato in **melonDS**
+   (emulatore, modalità DS: lì l'app mostra correttamente il messaggio
+   "richiede Nintendo DSi"); screenshot e OCR verificano che il binario
+   reale parta e renda lo schermo senza crash;
 4. il `.nds` viene pubblicato come **artefatto** del run;
 5. su tag `v*` (push del tag o creazione Release), il job `release`
    allega il `.nds` alla GitHub Release.
@@ -153,8 +163,23 @@ make clean
 - [x] Playback (stesso `avi_reader.c` + `jpeg_dec.c`/TJpgDec della build DS):
       l'host-test rilegge l'AVI di prova, decodifica tutti i frame MJPEG e
       ne verifica dimensioni (256×192), copertura completa e contenuto
-      atteso del frame sintetico. Fps/resa visiva del playback su DSi
-      reale restano da verificare su hardware (vedi sotto).
+      atteso del frame sintetico (rettangolo e gradiente, tolleranza JPEG).
+      Fps/resa visiva del playback su DSi reale restano da verificare su
+      hardware (vedi sotto).
+- [x] Robustezza/memoria: gli host-test sono compilati con
+      AddressSanitizer+UBSan e superano anche input ostili (file mancante,
+      vuoto, testo non-AVI, AVI troncato al 10–95%, AVI con zero frame)
+      senza crash né loop infiniti.
+- [x] Decodifica indipendente: **ffmpeg/ffprobe** (decoder esterno al
+      progetto) decodifica tutti i frame del nostro AVI MJPEG e ne
+      conferma codec, dimensioni 256×192 e conteggio frame.
+- [x] Struttura `.nds`: check automatico di header, segmenti ARM9/ARM7,
+      entry point, tabelle FNT/FAT e banner (titolo/autore/icona).
+- [x] Boot su emulatore: **melonDS** avvia il `.nds` reale in CI (Xvfb);
+      lo screenshot mostra il percorso DS-mode corretto (messaggio
+      "Nintendo DSi (fotocamere interne assenti)") verificato via OCR.
+      Questo prova boot/rendering del binario, **non** le fotocamere:
+      melonDS in CI gira senza BIOS/camera DSi reali.
 
 ### Da verificare su Nintendo DSi reale (non eseguibile in CI/emulatore)
 
